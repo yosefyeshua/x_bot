@@ -2,7 +2,7 @@ name: Run X-to-Telegram Bot
 
 on:
   schedule:
-    - cron: "*/30 * * * *"
+    - cron: "*/15 * * * *"
   workflow_dispatch:
 
 permissions:
@@ -42,6 +42,7 @@ jobs:
             git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
             git add state.json
             git commit -m "chore: update state.json"
+            git pull --rebase origin main || true
             git push
           else
             echo "No changes to state.json, skipping commit."

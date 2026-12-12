@@ -859,6 +859,12 @@ def process_commands(
 
     try:
         updates = tg.get_updates(offset=offset, poll_timeout=poll_timeout)
+    except TelegramAPIError as exc:
+        if exc.error_code == 409 or "webhook" in exc.description.lower():
+            print("Webhook is active; skipping getUpdates (commands handled by Cloudflare Worker).")
+            return False
+        print(f"Failed to fetch Telegram updates: {exc}")
+        return False
     except Exception as exc:
         print(f"Failed to fetch Telegram updates: {exc}")
         return False
@@ -981,10 +987,16 @@ def handle_command(
 
 
 def fetch_feed_tweets(session: requests.Session, username: str) -> tuple[list[tuple[str, str]], Optional[str]]:
-    url = f"{FXTWITTER_WEB_BASE}/{username}/feed.xml"
+    candidates = [
+        (f"{FXTWITTER_WEB_BASE}/{username}/feed.xml", 2),
+        (f"{FXTWITTER_WEB_BASE}/{username}/feed.atom.xml", 3),
+        (f"{FXTWITTER_WEB_BASE}/{username}/feed.xml", 4),
+        (f"{FXTWITTER_WEB_BASE}/{username}/feed.atom.xml", 6),
+        (f"{FXTWITTER_WEB_BASE}/{username}/feed.xml", 0),
+    ]
     last_exc: Optional[Exception] = None
     resp: Optional[requests.Response] = None
-    for attempt in range(3):
+    for url, delay in candidates:
         try:
             candidate = session.get(url, timeout=REQUEST_TIMEOUT)
             if candidate.status_code == 200 and candidate.text.strip():
@@ -996,8 +1008,8 @@ def fetch_feed_tweets(session: requests.Session, username: str) -> tuple[list[tu
             )
         except requests.RequestException as exc:
             last_exc = exc
-        if attempt < 2:
-            time.sleep(2)
+        if delay > 0:
+            time.sleep(delay)
 
     if resp is None:
         assert last_exc is not None
@@ -1443,11 +1455,14 @@ def process_user(
 
 def sync_all_users(session: requests.Session, tg: TelegramClient, state: dict[str, Any]) -> int:
     total_sent = 0
-    for username, user_data in list(state["users"].items()):
+    items = list(state["users"].items())
+    for idx, (username, user_data) in enumerate(items):
         try:
             total_sent += process_user(session, tg, username, user_data)
         except Exception as exc:
             print(f"Error processing user @{username}: {exc}")
+        if idx < len(items) - 1:
+            time.sleep(2)
     return total_sent
 
 
@@ -1517,11 +1532,7 @@ def main() -> None:
     ensure_general_control_panel(tg, state)
     process_commands(session, tg, state, bot_username=bot_username)
 
-    for username, user_data in list(state["users"].items()):
-        try:
-            process_user(session, tg, username, user_data)
-        except Exception as exc:
-            print(f"Error processing user @{username}: {exc}")
+    sync_all_users(session, tg, state)
 
     after = state_snapshot(state)
     if after != before:
