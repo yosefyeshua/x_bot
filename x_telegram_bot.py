@@ -331,6 +331,9 @@ def build_control_panel_markup() -> dict[str, Any]:
                 {"text": "➕ הוסף משתמש (ADD)", "callback_data": "menu:add"},
                 {"text": "➖ הסר משתמש (REMOVE)", "callback_data": "menu:remove"},
             ],
+            [
+                {"text": "🔄 טען פוסטים עכשיו", "callback_data": "menu:sync"},
+            ],
         ]
     }
 
@@ -779,9 +782,12 @@ def send_user_list(tg: TelegramClient, state: dict[str, Any], reply_topic_id: Op
 
 
 def handle_callback_query(
+    session: requests.Session,
     tg: TelegramClient,
     state: dict[str, Any],
     callback: dict[str, Any],
+    *,
+    is_listener: bool = False,
 ) -> None:
     cb_id = str(callback.get("id") or "")
     cb_data = str(callback.get("data") or "").strip()
@@ -815,6 +821,16 @@ def handle_callback_query(
             topic_id=reply_topic_id,
             reply_markup=build_remove_keyboard(users),
         )
+    elif cb_data == "menu:sync":
+        if is_listener:
+            tg.send_message("🔄 טוען פוסטים חדשים מכל המשתמשים...", topic_id=reply_topic_id)
+            sent_count = sync_all_users(session, tg, state)
+            send_action_menu(
+                tg,
+                state,
+                f"✅ הסתיימה הטעינה ({sent_count} פוסטים חדשים נשלחו).\nבחר פעולה:",
+                topic_id=reply_topic_id,
+            )
     elif cb_data == "menu:list":
         send_user_list(tg, state, reply_topic_id)
     elif cb_data == "menu:cancel":
@@ -836,6 +852,7 @@ def process_commands(
     *,
     poll_timeout: int = 0,
     bot_username: Optional[str] = None,
+    is_listener: bool = False,
 ) -> bool:
     last_id = int(state.get("last_update_id", 0) or 0)
     offset = last_id + 1
@@ -858,7 +875,7 @@ def process_commands(
         callback = update.get("callback_query")
         if isinstance(callback, dict):
             try:
-                handle_callback_query(tg, state, callback)
+                handle_callback_query(session, tg, state, callback, is_listener=is_listener)
             except Exception as exc:
                 print(f"Error handling callback_query: {exc}")
             continue
@@ -1349,14 +1366,14 @@ def process_user(
     tg: TelegramClient,
     username: str,
     user_data: dict[str, Any],
-) -> None:
+) -> int:
     feed_items, feed_display_name = fetch_feed_tweets(session, username)
     if feed_display_name and not user_data.get("name"):
         sync_topic_name(tg, username, user_data, feed_display_name)
 
     if not feed_items:
         print(f"No posts found in feed for @{username}.")
-        return
+        return 0
 
     # If user still doesn't have a real display name stored, peek at one own tweet to get it
     if not user_data.get("name"):
@@ -1389,9 +1406,10 @@ def process_user(
         if len(seen) > MAX_SEEN_PER_USER:
             user_data["seen"] = seen[-MAX_SEEN_PER_USER:]
         print(f"No new posts for @{username}.")
-        return
+        return 0
 
     ensure_user_topic(tg, username, user_data)
+    sent_count = 0
 
     for idx, (handle, tweet_id) in enumerate(to_send):
         try:
@@ -1410,6 +1428,7 @@ def process_user(
             if len(seen) > MAX_SEEN_PER_USER:
                 del seen[:-MAX_SEEN_PER_USER]
 
+            sent_count += 1
             print(f"Sent post {handle}/{tweet_id} to @{username} (topic_id={user_data['topic_id']})")
         except Exception as exc:
             print(f"Error processing post {handle}/{tweet_id} for @{username}: {exc}")
@@ -1419,6 +1438,17 @@ def process_user(
 
     if len(seen) > MAX_SEEN_PER_USER:
         user_data["seen"] = seen[-MAX_SEEN_PER_USER:]
+    return sent_count
+
+
+def sync_all_users(session: requests.Session, tg: TelegramClient, state: dict[str, Any]) -> int:
+    total_sent = 0
+    for username, user_data in list(state["users"].items()):
+        try:
+            total_sent += process_user(session, tg, username, user_data)
+        except Exception as exc:
+            print(f"Error processing user @{username}: {exc}")
+    return total_sent
 
 
 def run_listener(session: requests.Session, tg: TelegramClient, bot_username: Optional[str]) -> None:
@@ -1441,6 +1471,7 @@ def run_listener(session: requests.Session, tg: TelegramClient, bot_username: Op
                 state,
                 poll_timeout=25,
                 bot_username=bot_username,
+                is_listener=True,
             )
             if had_updates:
                 after = state_snapshot(state)
