@@ -1,0 +1,6 @@
+name = "x-telegram-bot"
+main = "worker.js"
+compatibility_date = "2025-01-01"
+
+[vars]
+GITHUB_REPO = "yosefyeshua/x_bot"

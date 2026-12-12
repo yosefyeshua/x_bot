@@ -7,7 +7,7 @@
  *
  * Required Cloudflare Worker Environment Variables (Secrets):
  * - BOT_TOKEN:      Telegram Bot Token
- * - CHAT_ID:        Telegram Supergroup Chat ID (e.g. -1005917818831)
+ * - CHAT_ID:        Telegram Supergroup Chat ID (e.g. -1001234567890)
  * - GITHUB_TOKEN:   GitHub Fine-Grained PAT (Contents: Read & Write, Actions: Read & Write on this repo)
  * - GITHUB_REPO:    "owner/repo" (e.g. "yosefyeshua/x_bot")
  * - WEBHOOK_SECRET: Any random secret string (e.g. "my_secret_12345")
