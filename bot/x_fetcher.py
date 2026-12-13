@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from datetime import datetime, timedelta, timezone
+from email.utils import parsedate_to_datetime
 import re
 import time
 from typing import Any, Optional
@@ -7,8 +9,15 @@ from typing import Any, Optional
 import feedparser
 import requests
 
+try:
+    from zoneinfo import ZoneInfo
+except ImportError:  # Python 3.8 fallback
+    ZoneInfo = None  # type: ignore
+
 from bot.state import FXTWITTER_API_BASE, FXTWITTER_WEB_BASE, REQUEST_TIMEOUT
 from bot.translator import needs_hebrew_translation, translate_to_hebrew
+
+ISRAEL_TZ = ZoneInfo("Asia/Jerusalem") if ZoneInfo is not None else timezone(timedelta(hours=2))
 
 TWEET_URL_RE = re.compile(
     r"https?://(?:(?:www\.|mobile\.)?(?:x|twitter|fxtwitter|fixupx|vxtwitter)\.com)/([^/]+)/status/(\d+)",
@@ -126,6 +135,32 @@ def fetch_profile_display_name(session: requests.Session, username: str) -> Opti
     return None
 
 
+def format_tweet_date(tweet: dict[str, Any]) -> Optional[str]:
+    dt: Optional[datetime] = None
+
+    ts = tweet.get("created_timestamp")
+    if ts is not None:
+        try:
+            dt = datetime.fromtimestamp(int(ts), tz=timezone.utc)
+        except (TypeError, ValueError, OSError):
+            dt = None
+
+    if dt is None:
+        raw_date = tweet.get("created_at")
+        if isinstance(raw_date, str) and raw_date.strip():
+            try:
+                dt = parsedate_to_datetime(raw_date.strip())
+                if dt.tzinfo is None:
+                    dt = dt.replace(tzinfo=timezone.utc)
+            except (TypeError, ValueError):
+                dt = None
+
+    if dt is None:
+        return None
+    local_dt = dt.astimezone(ISRAEL_TZ)
+    return local_dt.strftime("%d/%m/%Y %H:%M")
+
+
 def format_tweet_text(
     tweet: dict[str, Any],
     tracked_username: str,
@@ -144,6 +179,10 @@ def format_tweet_text(
         lines.append(f"👤 {author_name} (@{author_handle})")
     else:
         lines.append(f"👤 @{author_handle}")
+
+    post_date = format_tweet_date(tweet)
+    if post_date:
+        lines.append(f"🕒 {post_date}")
 
     body = str(tweet.get("text") or "").strip()
     if body:
@@ -167,6 +206,8 @@ def format_tweet_text(
         q_handle = str(q_author.get("screen_name") or "").strip()
         q_name = str(q_author.get("name") or "").strip()
         q_text = str(quote.get("text") or "").strip()
+        q_date = format_tweet_date(quote)
+        q_date_suffix = f" • {q_date}" if q_date else ""
 
         q_translated: Optional[str] = None
         if q_text and needs_hebrew_translation(q_text, quote.get("lang")):
@@ -178,11 +219,11 @@ def format_tweet_text(
 
         q_header = ""
         if q_name and q_handle:
-            q_header = f"💬 ציטוט של {q_name} (@{q_handle}):"
+            q_header = f"💬 ציטוט של {q_name} (@{q_handle}){q_date_suffix}:"
         elif q_handle:
-            q_header = f"💬 ציטוט של @{q_handle}:"
+            q_header = f"💬 ציטוט של @{q_handle}{q_date_suffix}:"
         elif q_text:
-            q_header = "💬 פוסט מצוטט:"
+            q_header = f"💬 פוסט מצוטט{q_date_suffix}:"
 
         if q_header or q_text:
             lines.append("")

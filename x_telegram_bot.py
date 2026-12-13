@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import random
 import time
 from typing import Any, Optional
 
@@ -11,9 +12,11 @@ from bot.commands import ensure_general_control_panel, process_commands
 from bot.media import extract_tweet_media
 from bot.state import (
     INITIAL_POST_LIMIT,
+    MAX_POSTS_PER_RUN,
     MAX_SEEN_PER_USER,
     MESSAGE_DELAY_SECONDS,
     STATE_FILE,
+    USER_DELAY_SECONDS,
     create_session,
     load_state,
     save_state,
@@ -65,8 +68,35 @@ def process_user(
                 seen_set.add(tid)
         to_send = list(reversed(feed_items[:INITIAL_POST_LIMIT]))
     else:
-        unseen = [(h, tid) for (h, tid) in feed_items if tid not in seen_set]
-        to_send = list(reversed(unseen))
+        # Walk from top (newest) to bottom; once we pass 3+ consecutive known posts,
+        # treat any deeper unseen IDs as historical RSS backfill (mark seen, do not spam).
+        unseen_top: list[tuple[str, str]] = []
+        backfill_ids: list[str] = []
+        seen_streak = 0
+        reached_history = False
+
+        for h, tid in feed_items:
+            if tid in seen_set:
+                seen_streak += 1
+                if seen_streak >= 3:
+                    reached_history = True
+                continue
+            if reached_history:
+                backfill_ids.append(tid)
+            else:
+                unseen_top.append((h, tid))
+
+        if len(unseen_top) > MAX_POSTS_PER_RUN:
+            overflow = unseen_top[MAX_POSTS_PER_RUN:]
+            backfill_ids.extend(tid for _, tid in overflow)
+            unseen_top = unseen_top[:MAX_POSTS_PER_RUN]
+
+        for tid in reversed(backfill_ids):
+            if tid not in seen_set:
+                seen.append(tid)
+                seen_set.add(tid)
+
+        to_send = list(reversed(unseen_top))
 
     if not to_send:
         if len(seen) > MAX_SEEN_PER_USER:
@@ -110,13 +140,19 @@ def process_user(
 def sync_all_users(session: requests.Session, tg: TelegramClient, state: dict[str, Any]) -> int:
     total_sent = 0
     items = list(state["users"].items())
-    for idx, (username, user_data) in enumerate(items):
+    # Prioritize brand-new users (empty seen) first, then rotate existing users fairly
+    new_users = [pair for pair in items if not pair[1].get("seen")]
+    existing_users = [pair for pair in items if pair[1].get("seen")]
+    random.shuffle(existing_users)
+    ordered_items = new_users + existing_users
+
+    for idx, (username, user_data) in enumerate(ordered_items):
         try:
             total_sent += process_user(session, tg, username, user_data)
         except Exception as exc:
             print(f"Error processing user @{username}: {exc}")
-        if idx < len(items) - 1:
-            time.sleep(2)
+        if idx < len(ordered_items) - 1:
+            time.sleep(USER_DELAY_SECONDS)
     return total_sent
 
 
