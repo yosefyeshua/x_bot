@@ -1,7 +1,7 @@
 {
   "last_update_id": 210475512,
-  "panel_message_id": 65,
-  "pending_action": "add",
+  "panel_message_id": 157,
+  "pending_action": null,
   "users": {
     "nav09284172": {
       "topic_id": 2,
@@ -357,6 +357,10 @@
     },
     "forest89gxx": {
       "topic_id": 64,
+      "seen": []
+    },
+    "deltaone": {
+      "topic_id": 156,
       "seen": []
     }
   }
