@@ -1,6 +1,6 @@
 {
   "last_update_id": 210475512,
-  "panel_message_id": 57,
+  "panel_message_id": 60,
   "pending_action": null,
   "users": {
     "nav09284172": {
@@ -169,10 +169,6 @@
     },
     "kampnersam": {
       "topic_id": 52,
-      "seen": []
-    },
-    "forset89gxx": {
-      "topic_id": 56,
       "seen": []
     }
   }
